@@ -1,0 +1,25 @@
+# Environment & secrets (NEVER commit real keys/passwords)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python & Django
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.sqlite3
+media/
+staticfiles/
+
+# Node / React
+node_modules/
+dist/
+build/
+.vite/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
