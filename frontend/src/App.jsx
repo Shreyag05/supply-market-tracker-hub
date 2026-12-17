@@ -240,10 +240,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="brand-title">Supply &amp; Market Tracker Hub</h1>
-              <p className="brand-meta">
-                {user.organisation_name}
-                {user.team?.name ? ` · ${user.team.name}` : ""}
-              </p>
+              <p className="brand-meta">{user.organisation_name}</p>
             </div>
           </div>
 
