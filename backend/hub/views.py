@@ -2,6 +2,10 @@ from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from django.contrib.auth import authenticate, login, logout
+from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from hub.collectors.frankfurter import collect_frankfurter_signals
 from hub.collectors.news import collect_news_signals
@@ -36,6 +40,9 @@ class ProcessedSignalViewSet(viewsets.ModelViewSet):
     serializer_class = ProcessedSignalSerializer
     permission_classes = [SignalRolePermission]
 
+    def perform_create(self, serializer):
+        serializer.save(organisation=self.request.user.organisation)
+
     def get_queryset(self):
         user = self.request.user
         qs = ProcessedSignal.objects.select_related(
@@ -58,7 +65,7 @@ class ProcessedSignalViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @action(detail=True, methods=["post"], url_path="notes")
+    @action(detail=True, methods=["post"], url_path="notes", permission_classes=[IsAuthenticated],)
     def add_note(self, request, pk=None):
         signal = self.get_object()
         serializer = SignalNoteSerializer(data=request.data)
@@ -79,3 +86,32 @@ class ProcessedSignalViewSet(viewsets.ModelViewSet):
             "news": collect_news_signals(),
         }
         return Response({"collected": results}, status=status.HTTP_200_OK)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+def csrf_token_view(request):
+    return Response({"detail": "CSRF cookie set"})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def login_view(request):
+    username = request.data.get("username", "").strip()
+    password = request.data.get("password", "")
+    user = authenticate(request, username=username, password=password)
+    if user is None:
+        return Response(
+            {"detail": "Invalid username or password."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    login(request, user)
+    return Response({"detail": "Logged in successfully."})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def logout_view(request):
+    logout(request)
+    return Response({"detail": "Logged out successfully."})

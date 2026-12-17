@@ -23,3 +23,5 @@ build/
 # OS & Editor
 .DS_Store
 Thumbs.db
+
+frontend/dist/
