@@ -4,21 +4,68 @@ import { apiFetch } from "./api";
 const URL_REGEX = /(https?:\/\/[^\s]+)/g;
 const GOOGLE_SCRIPT_ID = "google-identity-services";
 
+let gsiScriptPromise = null;
+let initializedGsiClientId = null;
+let activeGsiCredentialHandler = null;
+
 function getCookie(name) {
   const match = document.cookie.match(new RegExp(`(^| )${name}=([^;]+)`));
   return match ? decodeURIComponent(match[2]) : "";
 }
 
+function loadGsiScript() {
+  if (window.google?.accounts?.id) {
+    return Promise.resolve(window.google.accounts.id);
+  }
+  if (gsiScriptPromise) return gsiScriptPromise;
+
+  gsiScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.getElementById(GOOGLE_SCRIPT_ID);
+    if (existing) {
+      if (window.google?.accounts?.id) {
+        resolve(window.google.accounts.id);
+        return;
+      }
+      existing.addEventListener(
+        "load",
+        () => resolve(window.google?.accounts?.id),
+        { once: true }
+      );
+      existing.addEventListener(
+        "error",
+        () => reject(new Error("Failed to load Google Sign-In.")),
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.id = GOOGLE_SCRIPT_ID;
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve(window.google?.accounts?.id);
+    script.onerror = () => reject(new Error("Failed to load Google Sign-In."));
+    document.head.appendChild(script);
+  });
+
+  return gsiScriptPromise;
+}
+
 function GoogleSignInButton({ onSuccess, onError }) {
   const buttonRef = useRef(null);
   const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const callbacksRef = useRef({ onSuccess, onError });
+  callbacksRef.current = { onSuccess, onError };
 
   useEffect(() => {
     if (!clientId || !buttonRef.current) return;
+    let cancelled = false;
 
-    const handleCredentialResponse = async (response) => {
+    activeGsiCredentialHandler = async (response) => {
+      if (cancelled) return;
       if (!response?.credential) {
-        onError?.("Google did not return a credential token.");
+        callbacksRef.current.onError?.("Google did not return a credential token.");
         return;
       }
 
@@ -32,49 +79,42 @@ function GoogleSignInButton({ onSuccess, onError }) {
           },
           body: JSON.stringify({ credential: response.credential }),
         });
-
-        await onSuccess?.();
+        await callbacksRef.current.onSuccess?.();
       } catch (err) {
-        onError?.(err.message || "Google Sign-In failed.");
+        callbacksRef.current.onError?.(err.message || "Google Sign-In failed.");
       }
     };
 
-    const initializeGoogleButton = () => {
-      if (!window.google?.accounts?.id || !buttonRef.current) return;
+    loadGsiScript()
+      .then((gsi) => {
+        if (cancelled || !gsi || !buttonRef.current) return;
 
-      window.google.accounts.id.initialize({
-        client_id: clientId,
-        callback: handleCredentialResponse,
+        if (initializedGsiClientId !== clientId) {
+          gsi.initialize({
+            client_id: clientId,
+            callback: (response) => activeGsiCredentialHandler?.(response),
+          });
+          initializedGsiClientId = clientId;
+        }
+
+        buttonRef.current.innerHTML = "";
+        gsi.renderButton(buttonRef.current, {
+          theme: "outline",
+          size: "large",
+          width: 280,
+          text: "signin_with",
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          callbacksRef.current.onError?.(err.message || "Google Sign-In failed.");
+        }
       });
 
-      buttonRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(buttonRef.current, {
-        theme: "outline",
-        size: "large",
-        width: 280,
-        text: "signin_with",
-      });
+    return () => {
+      cancelled = true;
     };
-
-    if (window.google?.accounts?.id) {
-      initializeGoogleButton();
-      return;
-    }
-
-    let script = document.getElementById(GOOGLE_SCRIPT_ID);
-    if (!script) {
-      script = document.createElement("script");
-      script.id = GOOGLE_SCRIPT_ID;
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.defer = true;
-      script.onload = initializeGoogleButton;
-      document.head.appendChild(script);
-    } else {
-      script.addEventListener("load", initializeGoogleButton);
-      return () => script.removeEventListener("load", initializeGoogleButton);
-    }
-  }, [clientId, onSuccess, onError]);
+  }, [clientId]);
 
   if (!clientId) return null;
 
