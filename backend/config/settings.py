@@ -160,3 +160,5 @@ CSRF_TRUSTED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID=960153390369-hq70qgmcm1ph10qbej5q314maedlh4jm.apps.googleusercontent.com")

@@ -1,5 +1,103 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "./api";
+
+const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+const GOOGLE_SCRIPT_ID = "google-identity-services";
+
+function getCookie(name) {
+  const match = document.cookie.match(new RegExp(`(^| )${name}=([^;]+)`));
+  return match ? decodeURIComponent(match[2]) : "";
+}
+
+function GoogleSignInButton({ onSuccess, onError }) {
+  const buttonRef = useRef(null);
+  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+
+  useEffect(() => {
+    if (!clientId || !buttonRef.current) return;
+
+    const handleCredentialResponse = async (response) => {
+      if (!response?.credential) {
+        onError?.("Google did not return a credential token.");
+        return;
+      }
+
+      try {
+        await apiFetch("/api/auth/csrf/");
+        const csrfToken = getCookie("csrftoken");
+        await apiFetch("/api/auth/google/", {
+          method: "POST",
+          headers: {
+            ...(csrfToken ? { "X-CSRFToken": csrfToken } : {}),
+          },
+          body: JSON.stringify({ credential: response.credential }),
+        });
+
+        await onSuccess?.();
+      } catch (err) {
+        onError?.(err.message || "Google Sign-In failed.");
+      }
+    };
+
+    const initializeGoogleButton = () => {
+      if (!window.google?.accounts?.id || !buttonRef.current) return;
+
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleCredentialResponse,
+      });
+
+      buttonRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(buttonRef.current, {
+        theme: "outline",
+        size: "large",
+        width: 280,
+        text: "signin_with",
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initializeGoogleButton();
+      return;
+    }
+
+    let script = document.getElementById(GOOGLE_SCRIPT_ID);
+    if (!script) {
+      script = document.createElement("script");
+      script.id = GOOGLE_SCRIPT_ID;
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.onload = initializeGoogleButton;
+      document.head.appendChild(script);
+    } else {
+      script.addEventListener("load", initializeGoogleButton);
+      return () => script.removeEventListener("load", initializeGoogleButton);
+    }
+  }, [clientId, onSuccess, onError]);
+
+  if (!clientId) return null;
+
+  return <div ref={buttonRef} className="google-signin-wrapper" />;
+}
+
+function parseSummaryContent(summary = "") {
+  const matches = summary.match(URL_REGEX) || [];
+  const url = matches[0] || "";
+  const cleanedText = summary
+    .replace(URL_REGEX, "")
+    .replace(/\s*\|\s*$/g, "")
+    .replace(/:\s*$/g, "")
+    .trim();
+  return { text: cleanedText, url };
+}
+
+function formatSourceLabel(sourceName) {
+  if (sourceName === "open_meteo") return "Open-Meteo · Weather";
+  if (sourceName === "frankfurter") return "Frankfurter · FX";
+  if (sourceName === "news") return "Google News RSS";
+  return sourceName;
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -53,7 +151,7 @@ export default function App() {
     } finally {
       setCheckingAuth(false);
     }
-  }, [loadSignals]);
+  }, [loadSignals, filters]);
 
   useEffect(() => {
     loadSession();
@@ -150,7 +248,7 @@ export default function App() {
     if (!user) return false;
     if (user.role === "ADMIN") return true;
     if (user.role === "MANAGER") return sig.team === user.team?.id;
-    return sig.assigned_to === user.id;
+    return false;
   }
 
   const stats = useMemo(() => {
@@ -163,7 +261,7 @@ export default function App() {
   if (checkingAuth) {
     return (
       <main className="auth-page">
-        <p style={{ color: "#64748b" }}>Loading Supply &amp; Market Tracker Hub...</p>
+        <p className="loading-text">Loading Supply &amp; Market Tracker Hub...</p>
       </main>
     );
   }
@@ -173,7 +271,7 @@ export default function App() {
       <main className="auth-page">
         <div className="auth-card">
           <div className="auth-brand">
-            <div className="auth-logo">SM</div>
+            <div className="brand-mark">SM</div>
             <div>
               <h1>Supply &amp; Market Hub</h1>
               <p className="subtitle">Sign in to view your team signals</p>
@@ -220,6 +318,18 @@ export default function App() {
             </button>
           </form>
 
+          <div className="auth-divider">
+            <span>or</span>
+          </div>
+
+          <GoogleSignInButton
+            onError={(msg) => setLoginError(msg)}
+            onSuccess={async () => {
+              setLoginError("");
+              await loadSession();
+            }}
+          />
+
           <div className="demo-hint">
             <strong>Seeded test accounts:</strong>
             <br />
@@ -231,13 +341,11 @@ export default function App() {
   }
 
   return (
-    <div>
+    <div className="app-shell">
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-row">
-            <div className="auth-logo" style={{ width: 34, height: 34, fontSize: "0.95rem" }}>
-              SM
-            </div>
+            <div className="brand-mark brand-mark-sm">SM</div>
             <div>
               <h1 className="brand-title">Supply &amp; Market Tracker Hub</h1>
               <p className="brand-meta">{user.organisation_name}</p>
@@ -246,7 +354,7 @@ export default function App() {
 
           <div className="topbar-actions">
             <span className="role-pill">{user.role}</span>
-            <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{user.username}</span>
+            <span className="user-handle">{user.username}</span>
             {user.role === "ADMIN" && (
               <button
                 className="btn btn-primary btn-sm"
@@ -268,25 +376,21 @@ export default function App() {
         {errorMessage && <div className="alert alert-error">{errorMessage}</div>}
 
         <section className="stats-grid">
-          <div className="stat-card">
+          <div className="stat-card stat-indigo">
             <div className="stat-label">Visible Signals</div>
             <div className="stat-value">{stats.total}</div>
           </div>
-          <div className="stat-card">
+          <div className="stat-card stat-rose">
             <div className="stat-label">High Risk</div>
-            <div className="stat-value" style={{ color: "#dc2626" }}>
-              {stats.high}
-            </div>
+            <div className="stat-value stat-value-high">{stats.high}</div>
           </div>
-          <div className="stat-card">
+          <div className="stat-card stat-amber">
             <div className="stat-label">Medium Risk</div>
-            <div className="stat-value" style={{ color: "#ca8a04" }}>
-              {stats.medium}
-            </div>
+            <div className="stat-value stat-value-medium">{stats.medium}</div>
           </div>
-          <div className="stat-card">
+          <div className="stat-card stat-teal">
             <div className="stat-label">Total Notes</div>
-            <div className="stat-value">{stats.notesTotal}</div>
+            <div className="stat-value stat-value-notes">{stats.notesTotal}</div>
           </div>
         </section>
 
@@ -299,7 +403,7 @@ export default function App() {
             <option value="">All Sources</option>
             <option value="frankfurter">Frankfurter (FX)</option>
             <option value="open_meteo">Open-Meteo (Weather)</option>
-            <option value="news">News</option>
+            <option value="news">Google News RSS</option>
           </select>
 
           <select
@@ -334,37 +438,64 @@ export default function App() {
             signals.map((sig) => {
               const isOpen = !!expandedNotes[sig.id];
               const editable = canEditSignal(sig);
+              const { text: summaryText, url: articleUrl } = parseSummaryContent(sig.summary);
+              const isNews = sig.source_name === "news";
 
               return (
-                <article key={sig.id} className="signal-card">
+                <article
+                  key={sig.id}
+                  className={`signal-card risk-border-${sig.risk_level || "LOW"}`}
+                >
                   <div className="signal-header">
-                    <div>
+                    <div className="signal-heading-col">
                       <h2 className="signal-title">{sig.title}</h2>
                       <div className="signal-meta">
-                        <span className="badge badge-source">{sig.source_name}</span>
-                        {sig.team_name && <span>{sig.team_name}</span>}
+                        <span className={`badge badge-source source-${sig.source_name}`}>
+                          {formatSourceLabel(sig.source_name)}
+                        </span>
+                        {sig.team_name && (
+                          <span className="team-tag">{sig.team_name}</span>
+                        )}
                         {sig.assigned_to_username && (
-                          <span>· Assigned to {sig.assigned_to_username}</span>
+                          <span className="assignee-tag">
+                            Assigned: {sig.assigned_to_username}
+                          </span>
                         )}
                       </div>
                     </div>
                     <span className={`badge badge-${sig.risk_level}`}>{sig.risk_level}</span>
                   </div>
 
-                  <p className="signal-summary">{sig.summary}</p>
+                  <div className="signal-body">
+                    {summaryText && <p className="signal-summary">{summaryText}</p>}
+                    {articleUrl && (
+                      <a
+                        href={articleUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="article-link"
+                      >
+                        Read source article ↗
+                      </a>
+                    )}
+                  </div>
 
                   <div className="signal-footer">
-                    <div>
-                      {sig.metric_value !== null && sig.metric_value !== undefined && (
-                        <span className="metric-chip">Metric: {sig.metric_value}</span>
+                    <div className="signal-chips">
+                      {isNews ? (
+                        <span className="metric-chip metric-chip-news">Headline Feed</span>
+                      ) : (
+                        sig.metric_value !== null &&
+                        sig.metric_value !== undefined && (
+                          <span className="metric-chip">Metric: {sig.metric_value}</span>
+                        )
                       )}
                     </div>
 
                     <div className="inline-controls">
                       {editable && (
                         <select
-                          className="select"
-                          style={{ width: "auto", padding: "0.35rem 0.6rem", fontSize: "0.8rem" }}
+                          className="select select-compact"
                           value={sig.risk_level}
                           disabled={updatingSignalId === sig.id}
                           onChange={(e) => handleRiskChange(sig.id, e.target.value)}
@@ -398,9 +529,7 @@ export default function App() {
                           ))}
                         </ul>
                       ) : (
-                        <p style={{ fontSize: "0.82rem", color: "#64748b", marginTop: 0 }}>
-                          No notes yet.
-                        </p>
+                        <p className="notes-empty">No notes yet.</p>
                       )}
 
                       <form className="note-form" onSubmit={(e) => handleAddNote(sig.id, e)}>

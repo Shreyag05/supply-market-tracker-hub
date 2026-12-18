@@ -1,11 +1,13 @@
+from django.conf import settings
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.views.decorators.csrf import ensure_csrf_cookie
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token
 from rest_framework import permissions, status, viewsets
-from rest_framework.decorators import action
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.contrib.auth import authenticate, login, logout
-from django.views.decorators.csrf import ensure_csrf_cookie
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from hub.collectors.frankfurter import collect_frankfurter_signals
 from hub.collectors.news import collect_news_signals
@@ -18,6 +20,8 @@ from hub.serializers import (
     TeamSerializer,
     UserProfileSerializer,
 )
+
+User = get_user_model()
 
 
 class CurrentUserView(APIView):
@@ -65,7 +69,12 @@ class ProcessedSignalViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @action(detail=True, methods=["post"], url_path="notes", permission_classes=[IsAuthenticated],)
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="notes",
+        permission_classes=[IsAuthenticated, SignalRolePermission],
+    )
     def add_note(self, request, pk=None):
         signal = self.get_object()
         serializer = SignalNoteSerializer(data=request.data)
@@ -108,6 +117,55 @@ def login_view(request):
         )
     login(request, user)
     return Response({"detail": "Logged in successfully."})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def google_login_view(request):
+    credential = request.data.get("credential", "")
+    if not credential:
+        return Response(
+            {"detail": "Missing Google credential."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not getattr(settings, "GOOGLE_CLIENT_ID", ""):
+        return Response(
+            {"detail": "Google Sign-In is not configured on the server."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+    try:
+        id_info = id_token.verify_oauth2_token(
+            credential,
+            google_requests.Request(),
+            settings.GOOGLE_CLIENT_ID,
+        )
+    except ValueError:
+        return Response(
+            {"detail": "Invalid or expired Google token."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not id_info.get("email_verified"):
+        return Response(
+            {"detail": "Google email address is not verified."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    email = (id_info.get("email") or "").strip().lower()
+    user = User.objects.filter(email__iexact=email, is_active=True).first()
+
+    if user is None:
+        return Response(
+            {
+                "detail": "No provisioned account matches this Google email. Ask your admin to create your account."
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    login(request, user)
+    return Response({"detail": "Logged in with Google successfully."})
 
 
 @api_view(["POST"])
