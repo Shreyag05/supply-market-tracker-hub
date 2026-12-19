@@ -1,3 +1,4 @@
+```markdown
 # Supply Market Hub
 
 A full-stack operational intelligence application (Django backend + React frontend) for tracking supply chain and market signals across regional teams, assigning owners, and recording investigation notes.
@@ -6,6 +7,7 @@ A full-stack operational intelligence application (Django backend + React fronte
 
 Clients connect over HTTP to Nginx on EC2, which serves the React frontend and reverse-proxies API/auth traffic to Gunicorn running Django. Persistent relational data lives in Amazon RDS PostgreSQL.
 
+```text
                 +-----------------------------------+
                 |        Browser / Reviewer         |
                 |       [http://3.106.201.101](http://3.106.201.101)        |
@@ -91,10 +93,5 @@ Seeded demo accounts created by `seed_data` use the local development password c
 * **Single-Node Compute**: Gunicorn and Nginx run on a single EC2 instance without auto-scaling or multi-AZ app redundancy.
 
 ```
-
-### Quick Pre-Publish Checklist
-- Confirm your `config/settings.py` (env-driven cookie/HSTS block) and `seed_data.py` (`assigned_to: None` default) are committed to the branch you plan to submit.
-- Double-check that `.gitignore` excludes `.env`, `backend.env`, local SQLite files, `venv`/`.venv`, and `node_modules` before pushing to the public GitHub repo.
-- Fill in any repo-specific details you haven't pasted here yet (exact frontend build command, API base URL env var, and license).
 
 ```
