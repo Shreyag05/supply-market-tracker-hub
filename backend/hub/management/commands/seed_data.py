@@ -82,7 +82,7 @@ class Command(BaseCommand):
             raw_signal=raw_seed,
             title="Rotterdam Terminal Maintenance Window",
             defaults={
-                "assigned_to": created_users["member_emea"],
+                "assigned_to": None,
                 "source_name": RawSignal.Source.NEWS,
                 "summary": "Scheduled crane maintenance may add 12-18 hours to berth turnaround.",
                 "metric_value": Decimal("15.0000"),
